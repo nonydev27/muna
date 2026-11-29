@@ -19,11 +19,10 @@ const Signup = lazy(() => import('./pages/Signup.jsx'))
 const Login = lazy(() => import('./pages/Login.jsx'))
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail.jsx'))
 const InviteAccept = lazy(() => import('./pages/InviteAccept.jsx'))
-const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy.jsx'))
 
 // Minimal routing: /o/:slug (or #/dashboard) opens an organisation workspace,
 // #/learner opens a learner attempt, and /signup, /login, /verify-email, /invite/:token
-// handle account & invitation flows.
+// handle account & invitation flows. /faq and /privacy show the FAQ and Privacy Policy.
 function useHashRoute() {
   const [hash, setHash] = useState(() => window.location.hash)
   useEffect(() => {
@@ -72,14 +71,6 @@ export default function App() {
     return (
       <Suspense fallback={<LoadingScreen label="Loading invitation" />}>
         <InviteAccept token={token} />
-      </Suspense>
-    )
-  }
-
-  if (path === '/privacy') {
-    return (
-      <Suspense fallback={<LoadingScreen label="Loading privacy policy" />}>
-        <PrivacyPolicy />
       </Suspense>
     )
   }
