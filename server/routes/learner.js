@@ -1,9 +1,11 @@
 import { requireAuth } from '../middleware/auth.js'
 import {
+  buildAttemptReview,
   expireOverdueAttemptIfNeeded,
   getAttemptAllowance,
   getAvailabilityState,
   getOrderedLearnerQuestions,
+  parseJsonObject,
   resultsAreVisible,
 } from '../lib/assessmentDelivery.js'
 import { registerLearnerSecurityRoutes } from './learnerSecurity.js'
@@ -32,7 +34,7 @@ export function registerLearnerRoutes(router, { db, checkLearnerAccess }) {
     }
     const access = checkLearnerAccess(req, mentee)
     if (!access.ok) {
-      res.status(access.statusCode).json({ error: access.error })
+      res.status(access.statusCode).json({ error: access.error, ...(access.emailVerificationRequired ? { emailVerificationRequired: true } : {}) })
       return
     }
     const rows = db.prepare(`
@@ -43,6 +45,8 @@ export function registerLearnerRoutes(router, { db, checkLearnerAccess }) {
     `).all(req.params.menteeId, mentee.organisation_id || 'ORG-DEFAULT')
 
     res.json({
+      // Staff can preview a mentee's assessments but only the mentee can take them.
+      canAttempt: Boolean(access.isSelf),
       assessments: rows.map((row) => {
         const inProgress = db.prepare(`
           SELECT * FROM assessment_attempts
@@ -67,15 +71,8 @@ export function registerLearnerRoutes(router, { db, checkLearnerAccess }) {
           WHERE assessment_id = ? AND mentee_id = ?
         `).get(row.id, req.params.menteeId).count
         const allowance = getAttemptAllowance(db, row, req.params.menteeId)
+        const questionCount = db.prepare('SELECT COUNT(*) AS count FROM assessment_questions WHERE assessment_id = ?').get(row.id).count
         const showResults = resultsAreVisible(row)
-        let draftAnswers = {}
-        if (activeAttemptRow) {
-          try {
-            draftAnswers = JSON.parse(activeAttemptRow.draft_answers_json || '{}') || {}
-          } catch {
-            draftAnswers = {}
-          }
-        }
         return {
           id: row.id,
           title: row.title,
@@ -94,6 +91,13 @@ export function registerLearnerRoutes(router, { db, checkLearnerAccess }) {
           feedbackPolicy: row.feedback_policy || 'immediate',
           securityMode: row.security_mode || 'standard',
           requireFullscreen: Boolean(row.require_fullscreen),
+          requireCamera: Boolean(row.require_camera),
+          recordCamera: Boolean(row.record_camera),
+          maxViolations: row.max_violations ?? 3,
+          requiresStartPassword: Boolean(row.start_password_hash),
+          hasExitPassword: Boolean(row.exit_password_hash),
+          // Lockdown covers the screen and counts strikes: strict web mode or any camera-proctored exam.
+          lockdown: row.security_mode === 'strict_web' || Boolean(row.require_camera),
           sebConfigReady: Boolean(row.seb_config_key),
           resultsVisible: showResults,
           activeAttempt: activeAttemptRow ? {
@@ -101,7 +105,9 @@ export function registerLearnerRoutes(router, { db, checkLearnerAccess }) {
             startedAt: activeAttemptRow.started_at,
             expiresAt: activeAttemptRow.expires_at || null,
             lastSavedAt: activeAttemptRow.last_saved_at || null,
-            draftAnswers,
+            draftAnswers: parseJsonObject(activeAttemptRow.draft_answers_json),
+            furthestPosition: activeAttemptRow.furthest_position || 0,
+            violations: activeAttemptRow.violation_count || 0,
           } : null,
           latestSubmission: latestRow ? {
             id: latestRow.id,
@@ -111,8 +117,14 @@ export function registerLearnerRoutes(router, { db, checkLearnerAccess }) {
             resultsVisible: showResults,
             score: showResults ? latestRow.score : null,
             needsManualGrading: latestRow.grading_status === 'Needs manual grading',
+            review: buildAttemptReview(db, row, latestRow.id, {
+              showResults,
+              revealAnswers: showResults && attemptCount >= allowance.allowedAttempts,
+            }),
           } : null,
-          questions: getOrderedLearnerQuestions(db, row.id, activeAttemptRow),
+          questionCount,
+          // Question content is only released inside a started attempt, so nobody can read the paper in advance.
+          questions: activeAttemptRow ? getOrderedLearnerQuestions(db, row.id, activeAttemptRow, row) : [],
         }
       }),
     })

@@ -21,6 +21,7 @@ import { registerMenteeRoutes } from './routes/mentees.js'
 import { registerAssessmentRoutes } from './routes/assessments.js'
 import { registerReviewRoutes } from './routes/reviews.js'
 import { registerReportRoutes } from './routes/reports.js'
+import { registerLearnerRecordingRoutes, registerRecordingReviewRoutes } from './routes/recordings.js'
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000
 
@@ -35,6 +36,9 @@ export function createApp({
   orgName = 'Muna Workspace',
   orgSlug = 'muna-workspace',
   onVerificationEmail,
+  oauth = { providers: {} },
+  questionGenerator = null,
+  recordingsPath = null,
 }) {
   const app = express()
   const router = express.Router()
@@ -61,9 +65,13 @@ export function createApp({
     contentSecurityPolicy: production ? {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        // 'wasm-unsafe-eval' lets the self-hosted face-detection WebAssembly compile; no inline script is allowed.
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:'],
+        fontSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        mediaSrc: ["'self'", 'blob:'],
+        workerSrc: ["'self'", 'blob:'],
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
@@ -72,6 +80,25 @@ export function createApp({
     } : false,
     strictTransportSecurity: production ? undefined : false,
   }))
+  // Only this site may use the camera and microphone (for proctoring); everything else is off.
+  app.use((req, res, next) => {
+    res.set('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), display-capture=()')
+    next()
+  })
+  // Behind a TLS-terminating proxy, never serve the app or accept credentials, answers, or video over plain HTTP.
+  if (production) {
+    app.use((req, res, next) => {
+      if (req.get('x-forwarded-proto') === 'http') {
+        res.redirect(308, `https://${req.get('host')}${req.originalUrl}`)
+        return
+      }
+      next()
+    })
+  }
+  app.get('/api/health', (req, res) => {
+    db.prepare('SELECT 1').get()
+    res.set('Cache-Control', 'no-store').json({ ok: true })
+  })
   app.use(express.json({ limit: '512kb' }))
   app.use(session({
     name: 'muna.sid',
@@ -104,19 +131,22 @@ export function createApp({
     orgSlug,
     authLimiter,
     onVerificationEmail,
+    oauth,
   })
-  registerPublicInvitationRoutes(router, { db, inviteLimiter })
+  registerPublicInvitationRoutes(router, { db, inviteLimiter, production, onVerificationEmail })
   registerLearnerRoutes(router, { db, checkLearnerAccess: auth.checkLearnerAccess })
+  registerLearnerRecordingRoutes(router, { db, checkLearnerAccess: auth.checkLearnerAccess, recordingsPath })
   registerOrganisationRoutes(router, { db, requireVerifiedEmail: auth.requireVerifiedEmail })
   registerOrgScopedAdminRoutes(router, { auth, handlers: memberInviteHandlers })
 
   router.use(requireAuth, auth.requireVerifiedEmail, auth.resolveOrgContext)
 
-  registerQuestionRoutes(router, db)
+  registerQuestionRoutes(router, db, { questionGenerator })
   registerMenteeRoutes(router, db)
   registerAssessmentRoutes(router, db)
   registerReviewRoutes(router, db)
   registerReportRoutes(router, db)
+  registerRecordingReviewRoutes(router, { db, recordingsPath })
   registerActiveWorkspaceMemberRoutes(router, { requireOrgAdmin: auth.requireOrgAdmin, handlers: memberInviteHandlers })
 
   app.use('/api', router)
@@ -127,15 +157,23 @@ export function createApp({
 
   if (distPath && existsSync(path.join(distPath, 'index.html'))) {
     app.use(express.static(distPath, { index: false }))
-    app.get(/.*/, (req, res) => res.sendFile(path.join(distPath, 'index.html')))
+    app.get(/.*/, (req, res, next) => {
+      if (req.path.startsWith('/assets/')) return next()
+      return res.set('Cache-Control', 'no-cache').sendFile(path.join(distPath, 'index.html'))
+    })
   }
 
   app.use((error, req, res, next) => {
-    console.error('Request failed:', error)
     if (res.headersSent) {
       next(error)
       return
     }
+    if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large') {
+      const message = error.status === 413 ? 'Request body is too large.' : 'Invalid JSON request body.'
+      res.status(error.status).json({ error: message })
+      return
+    }
+    console.error('Request failed:', error)
     res.status(500).json({ error: 'An unexpected server error occurred.' })
   })
 

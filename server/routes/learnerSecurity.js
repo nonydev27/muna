@@ -1,11 +1,14 @@
-import { randomUUID } from 'node:crypto'
-import { initialsFor, securityEventFromRow } from '../db.js'
-import { requireAuth } from '../middleware/auth.js'
+import { securityEventFromRow } from '../db.js'
+import { requireAuth, verifyCsrf } from '../middleware/auth.js'
 import { buildSebConfigPlist, verifySebRequest } from '../lib/seb.js'
-import { SECURITY_EVENT_TYPES, parseOptionalIsoDate } from '../lib/validation.js'
+import { SECURITY_EVENT_TYPES, SERVER_ONLY_EVENTS, parseOptionalIsoDate } from '../lib/validation.js'
 import {
-  finalizeAttemptRecord,
+  buildAttemptReview,
+  checkAttemptSession,
   getAttemptAllowance,
+  isStrikeEvent,
+  recordSecurityEvent,
+  registerStrike,
   resultsAreVisible,
 } from '../lib/assessmentDelivery.js'
 
@@ -21,7 +24,7 @@ export function registerLearnerSecurityRoutes(router, { db, checkLearnerAccess }
     }
     const access = checkLearnerAccess(req, mentee)
     if (!access.ok) {
-      res.status(access.statusCode).json({ error: access.error })
+      res.status(access.statusCode).json({ error: access.error, ...(access.emailVerificationRequired ? { emailVerificationRequired: true } : {}) })
       return
     }
     const check = verifySebRequest(req, assessment)
@@ -48,7 +51,7 @@ export function registerLearnerSecurityRoutes(router, { db, checkLearnerAccess }
     }
     const access = checkLearnerAccess(req, mentee)
     if (!access.ok) {
-      res.status(access.statusCode).json({ error: access.error })
+      res.status(access.statusCode).json({ error: access.error, ...(access.emailVerificationRequired ? { emailVerificationRequired: true } : {}) })
       return
     }
     if (assessment.security_mode !== 'seb') {
@@ -69,12 +72,13 @@ export function registerLearnerSecurityRoutes(router, { db, checkLearnerAccess }
     res.send(plist)
   })
 
-  router.post('/learner/attempts/:attemptId/security-events', requireAuth, (req, res) => {
+  router.post('/learner/attempts/:attemptId/security-events', requireAuth, verifyCsrf, (req, res) => {
     const menteeId = typeof req.body?.menteeId === 'string' ? req.body.menteeId : ''
     const eventType = req.body?.eventType
     const detail = typeof req.body?.detail === 'string' ? req.body.detail.trim().slice(0, 500) : ''
     const clientTimestamp = parseOptionalIsoDate(req.body?.clientTimestamp)
-    if (!SECURITY_EVENT_TYPES.includes(eventType)) {
+    if (!SECURITY_EVENT_TYPES.includes(eventType) || SERVER_ONLY_EVENTS.includes(eventType)) {
+      // Session mismatches, strikes and proctor exits are recorded by the server only.
       res.status(400).json({ error: 'Unsupported security event type.' })
       return
     }
@@ -93,9 +97,9 @@ export function registerLearnerSecurityRoutes(router, { db, checkLearnerAccess }
       if (!assessment || !mentee) {
         return { statusCode: 404, error: 'Assessment not found.' }
       }
-      const access = checkLearnerAccess(req, mentee)
+      const access = checkLearnerAccess(req, mentee, { write: true })
       if (!access.ok) {
-        return { statusCode: access.statusCode, error: access.error }
+        return { statusCode: access.statusCode, error: access.error, emailVerificationRequired: access.emailVerificationRequired }
       }
       if (attempt.status !== 'in_progress') {
         return {
@@ -107,66 +111,13 @@ export function registerLearnerSecurityRoutes(router, { db, checkLearnerAccess }
       }
 
       const now = new Date().toISOString()
-      const eventId = `SE-${randomUUID().slice(0, 8).toUpperCase()}`
-      db.prepare(`
-        INSERT INTO security_events (
-          id, attempt_id, assessment_id, mentee_id, event_type, detail, client_timestamp, server_timestamp
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(eventId, attempt.id, assessment.id, menteeId, eventType, detail, clientTimestamp, now)
+      checkAttemptSession(db, req, { attempt, assessment, mentee })
+      const eventRow = recordSecurityEvent(db, { attempt, assessment, mentee, eventType, detail, clientTimestamp, now })
+      const strike = isStrikeEvent(assessment, eventType)
+        ? registerStrike(db, { attempt, assessment, mentee, eventType, now })
+        : null
 
-      const isStrictTermination = assessment.security_mode === 'strict_web' && eventType === 'visibility_hidden'
-      if (eventType === 'visibility_hidden' || eventType === 'fullscreen_exited') {
-        const hiddenCount = db.prepare(`
-          SELECT COUNT(*) AS count FROM security_events
-          WHERE attempt_id = ? AND event_type IN ('visibility_hidden', 'fullscreen_exited')
-        `).get(attempt.id).count
-        const existingFlag = db.prepare('SELECT * FROM flags WHERE attempt_id = ?').get(attempt.id)
-        const signalTitle = isStrictTermination
-          ? 'Attempt terminated — page focus lost in strict web mode'
-          : 'Page focus or full-screen change during assessment'
-        const signalDetail = isStrictTermination
-          ? `Strict web mode locked attempt ${attempt.id} on visibility loss (${hiddenCount} signal${hiddenCount === 1 ? '' : 's'}).`
-          : `${hiddenCount} focus/full-screen exit event${hiddenCount === 1 ? '' : 's'} recorded during attempt ${attempt.id}.`
-        if (existingFlag) {
-          db.prepare('UPDATE flags SET signal = ?, detail = ? WHERE id = ?').run(signalTitle, signalDetail, existingFlag.id)
-        } else {
-          const flagId = `F-${randomUUID().slice(0, 8).toUpperCase()}`
-          db.prepare(`
-            INSERT INTO flags (id, organisation_id, attempt_id, student, initials, assessment, signal, detail, level, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Needs review', ?)
-          `).run(
-            flagId,
-            assessment.organisation_id || 'ORG-DEFAULT',
-            attempt.id,
-            mentee.name,
-            initialsFor(mentee.name),
-            assessment.title,
-            signalTitle,
-            signalDetail,
-            now,
-          )
-        }
-      }
-
-      const eventRow = db.prepare('SELECT * FROM security_events WHERE id = ?').get(eventId)
-      if (isStrictTermination) {
-        let draftAnswers
-        try {
-          draftAnswers = JSON.parse(attempt.draft_answers_json || '{}') || {}
-        } catch {
-          draftAnswers = {}
-        }
-        const finalized = finalizeAttemptRecord(db, {
-          assessment,
-          mentee,
-          submittedAnswers: draftAnswers,
-          existingAttempt: attempt,
-          status: 'terminated_focus_lost',
-          terminationReason: 'focus_lost',
-          submittedAt: now,
-          allowPartial: true,
-        })
+      if (strike?.terminated) {
         const attemptCount = db.prepare(`
           SELECT COUNT(*) AS count FROM assessment_attempts
           WHERE assessment_id = ? AND mentee_id = ?
@@ -175,35 +126,45 @@ export function registerLearnerSecurityRoutes(router, { db, checkLearnerAccess }
         const showResults = resultsAreVisible(assessment)
         return {
           statusCode: 200,
-          recorded: true,
+          recorded: Boolean(eventRow),
           terminated: true,
-          reason: 'focus_lost',
-          event: securityEventFromRow(eventRow),
+          reason: 'violation_limit',
+          violations: strike.violations,
+          maxViolations: strike.maxViolations,
+          event: eventRow ? securityEventFromRow(eventRow) : null,
           attempt: {
-            ...finalized.attempt,
-            score: showResults ? finalized.attempt.score : null,
-            earnedPoints: showResults ? finalized.attempt.earnedPoints : null,
-            maxPoints: showResults ? finalized.attempt.maxPoints : null,
+            ...strike.finalized.attempt,
+            score: showResults ? strike.finalized.attempt.score : null,
+            earnedPoints: showResults ? strike.finalized.attempt.earnedPoints : null,
+            maxPoints: showResults ? strike.finalized.attempt.maxPoints : null,
             resultsVisible: showResults,
             attemptCount,
             maxAttempts: allowance.allowedAttempts,
+            review: buildAttemptReview(db, assessment, strike.finalized.attempt.id, { showResults, revealAnswers: showResults && attemptCount >= allowance.allowedAttempts }),
           },
         }
       }
 
       return {
-        statusCode: 201,
-        recorded: true,
+        statusCode: eventRow ? 201 : 202,
+        recorded: Boolean(eventRow),
         terminated: false,
-        event: securityEventFromRow(eventRow),
+        strike: Boolean(strike?.counted),
+        violations: strike?.violations ?? db.prepare('SELECT violation_count FROM assessment_attempts WHERE id = ?').get(attempt.id).violation_count,
+        maxViolations: assessment.max_violations || 3,
+        event: eventRow ? securityEventFromRow(eventRow) : null,
       }
     })
 
     const outcome = tx.immediate()
     if (outcome.error) {
-      res.status(outcome.statusCode).json({ error: outcome.error })
+      res.status(outcome.statusCode).json({
+        error: outcome.error,
+        ...(outcome.emailVerificationRequired ? { emailVerificationRequired: true } : {}),
+      })
       return
     }
-    res.status(outcome.statusCode).json(outcome)
+    const { statusCode, ...body } = outcome
+    res.status(statusCode).json(body)
   })
 }

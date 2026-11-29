@@ -1,3 +1,4 @@
+import Brand from '../components/ui/Brand'
 import { useEffect, useRef, useState } from 'react'
 import { dashboardViews } from './views/registry'
 import Icon from './DashboardIcon'
@@ -9,6 +10,7 @@ import FlagReviewModal from './components/FlagReviewModal'
 import HelpCenterModal from './components/HelpCenterModal'
 import QuestionModal from './components/QuestionModal'
 import VerificationRequiredScreen from './components/VerificationRequiredScreen'
+import WorkspaceTourModal from './components/WorkspaceTourModal'
 import { useDashboardWorkspace } from './hooks/useDashboardWorkspace'
 import './Dashboard.css'
 
@@ -19,6 +21,7 @@ export default function AdminDashboard({ orgSlug = '' }) {
   const [search, setSearch] = useState('')
   const [answerFilter, setAnswerFilter] = useState('All submissions')
   const [helpOpen, setHelpOpen] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
   const fileInput = useRef(null)
 
   useEffect(() => {
@@ -28,6 +31,7 @@ export default function AdminDashboard({ orgSlug = '' }) {
       ws.setSelectedAnswer(null)
       ws.setSelectedFlag(null)
       setHelpOpen(false)
+      setTourOpen(false)
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
@@ -47,6 +51,7 @@ export default function AdminDashboard({ orgSlug = '' }) {
     assessments: ws.assessments,
     mentees: ws.mentees,
     admin: ws.admin,
+    activeOrg: ws.activeOrg,
     members: ws.members,
     invitations: ws.invitations,
     pagination: ws.pagination,
@@ -58,6 +63,7 @@ export default function AdminDashboard({ orgSlug = '' }) {
     activeInvites: ws.activeInvites,
     navigate,
     openQuestionModal: ws.openQuestionModal,
+    openTour: () => setTourOpen(true),
     selectAnswer: ws.selectAnswer,
     downloadTemplate: ws.downloadTemplate,
     handleQuestionUpload: ws.handleQuestionUpload,
@@ -92,7 +98,7 @@ export default function AdminDashboard({ orgSlug = '' }) {
   const ActiveView = activeEntry.Component
 
   if (ws.authStatus === 'checking') {
-    return <main className="admin-auth-screen"><div className="admin-auth-card admin-auth-loading"><span className="brand-mark">m</span><strong>Loading Muna workspace…</strong></div></main>
+    return <main className="admin-auth-screen"><div className="admin-auth-card admin-auth-loading"><Brand /><strong>Loading Muna workspace…</strong></div></main>
   }
 
   if (ws.authStatus === 'verification-required') {
@@ -147,12 +153,13 @@ export default function AdminDashboard({ orgSlug = '' }) {
         <DashboardTopbar activeView={activeView} search={search} admin={ws.admin} organisation={ws.activeOrg} onSearch={setSearch} onLogout={ws.handleLogout} />
         {ws.apiError && <div className="api-error" role="alert"><span>{ws.apiError}</span><button onClick={() => ws.setApiError('')} aria-label="Dismiss error"><Icon name="close" size={15} /></button></div>}
         <div className="content-area"><ActiveView dashboard={dashboard} /></div>
-        <footer className="footer"><span>© 2026 Muna learning</span><span>Admin workspace <i /> All systems operational</span></footer>
+        <footer className="workspace-footer">Muna workspace</footer>
       </main>
       {ws.questionModalOpen && <QuestionModal question={ws.newQuestion} editing={Boolean(ws.editingQuestionId)} onQuestionChange={ws.setNewQuestion} error={ws.uploadError} onClose={() => { ws.setQuestionModalOpen(false); ws.setEditingQuestionId(null) }} onSubmit={ws.addQuestion} />}
       {ws.selectedAnswer && <AnswerReviewModal answer={ws.selectedAnswer} feedback={ws.answerFeedback} error={ws.answerReviewError} onFeedbackChange={(feedback) => { ws.setAnswerFeedback(feedback); ws.setAnswerReviewError('') }} onClose={() => ws.setSelectedAnswer(null)} onReview={(decision, itemGrades) => ws.markAnswerReviewed(ws.selectedAnswer.id, decision, ws.answerFeedback, itemGrades)} />}
       {ws.selectedFlag && <FlagReviewModal flag={ws.selectedFlag} note={ws.flagReviewNote} error={ws.flagReviewError} onNoteChange={(note) => { ws.setFlagReviewNote(note); ws.setFlagReviewError('') }} onClose={() => ws.setSelectedFlag(null)} onReview={(decision) => ws.markFlagReviewed(ws.selectedFlag.id, decision)} />}
-      {helpOpen && <HelpCenterModal onClose={() => setHelpOpen(false)} onNavigate={navigate} />}
+      {helpOpen && <HelpCenterModal onClose={() => setHelpOpen(false)} onNavigate={navigate} onOpenTour={() => { setHelpOpen(false); setTourOpen(true) }} />}
+      {tourOpen && <WorkspaceTourModal onClose={() => setTourOpen(false)} onNavigate={navigate} />}
     </div>
   )
 }
