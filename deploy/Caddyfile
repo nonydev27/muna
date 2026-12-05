@@ -1,0 +1,3 @@
+{$MUNA_DOMAIN} {
+	reverse_proxy muna:3001
+}

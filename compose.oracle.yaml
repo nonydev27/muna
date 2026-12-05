@@ -1,0 +1,49 @@
+services:
+  muna:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3001"
+      TRUST_PROXY_HOPS: "1"
+      APP_ORIGIN: "https://${MUNA_DOMAIN:?Set MUNA_DOMAIN to the public hostname}"
+      DATABASE_PATH: /data/muna.sqlite
+      RECORDINGS_PATH: /data/recordings
+      OLLAMA_DISABLED: "1"
+    volumes:
+      - type: bind
+        source: ${MUNA_DATA_DIR:-/srv/muna/data}
+        target: /data
+        bind:
+          create_host_path: false
+    command:
+      - sh
+      - -ec
+      - |
+        if [ ! -s /data/muna.sqlite ]; then
+          echo 'Restore the production SQLite backup to /data/muna.sqlite before starting.' >&2
+          exit 1
+        fi
+        exec node server/index.js
+
+  caddy:
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      MUNA_DOMAIN: ${MUNA_DOMAIN:?Set MUNA_DOMAIN to the public hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      muna:
+        condition: service_healthy
+
+volumes:
+  caddy-data:
+  caddy-config:

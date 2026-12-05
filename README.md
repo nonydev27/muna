@@ -34,6 +34,8 @@ Exam lockdown (strict web mode or camera-required exams) covers the screen, coun
 
 ## Production
 
+For a persistent SQLite deployment on a free VM, see [Oracle Cloud deployment](docs/oracle-deployment.md).
+
 1. Use Node.js 22.12 or later. Install dependencies and build with `npm ci` and `npm run build`.
 2. Set `NODE_ENV=production`, a random `SESSION_SECRET` of at least 32 characters, and a private `SETUP_CODE`.
 3. Set `DATABASE_PATH` to a file on a backed-up persistent volume and run one application instance against it. Fresh production databases start without demo records.
