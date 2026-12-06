@@ -53,6 +53,23 @@ try {
     await client.query('COMMIT')
     console.log(`Created schema muna with ${tables.length} tables (empty).`)
   }
+  // A dedicated app role whose settings live on the role itself, so they survive Supabase's
+  // transaction pooler (port 6543), where per-connection SET commands do not stick.
+  const appPassword = process.env.MUNA_APP_PASSWORD
+  if (appPassword) {
+    const exists = (await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'muna_app'")).rowCount
+    const literal = (await client.query('SELECT quote_literal($1) AS q', [appPassword])).rows[0].q
+    await client.query(`${exists ? 'ALTER' : 'CREATE'} ROLE muna_app WITH LOGIN PASSWORD ${literal}`)
+    await client.query(`
+      ALTER ROLE muna_app SET search_path TO pg_catalog, muna;
+      ALTER ROLE muna_app SET statement_timeout TO '4s';
+      GRANT USAGE ON SCHEMA muna TO muna_app;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA muna TO muna_app;
+      GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA muna TO muna_app;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA muna GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO muna_app;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA muna GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO muna_app;`)
+    console.log('Role muna_app is ready. App URL: postgresql://muna_app.<project-ref>:<password>@<pooler-host>:6543/postgres')
+  }
 } catch (error) {
   await client.query('ROLLBACK').catch(() => {})
   throw error
