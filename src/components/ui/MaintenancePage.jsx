@@ -1,8 +1,8 @@
 import './MaintenancePage.css'
 
 export default function MaintenancePage({
-  title = 'This page is undergoing maintenance',
-  message = 'We’re working to bring it back. Please check again later.',
+  title = 'Muna is getting an upgrade',
+  message = 'We’re moving Muna to a faster, more reliable home. Your account, assessments and progress are safe, and nothing needs to be done on your side. Sign-in will be back shortly. Thank you for your patience.',
   homeHref = '/',
 }) {
   return (
