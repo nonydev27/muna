@@ -1,0 +1,26 @@
+name: Import old Turso data into Supabase
+
+# Tries every 6 hours. It does nothing until Turso allows reads again (quota resets 2027-01-01),
+# then merges the old data once and records that in muna._turso_import so later runs are no-ops.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: turso-import
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/turso-merge.js
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          MUNA_DATABASE_URL: ${{ secrets.MUNA_DATABASE_URL }}
