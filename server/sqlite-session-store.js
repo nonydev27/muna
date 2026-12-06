@@ -1,21 +1,12 @@
 import session from 'express-session'
 import { runWithBusyRetry } from './db.js'
 
-const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1000
+import { resolveCookieExpiry } from './session-expiry.js'
+
 // Only persist sliding-expiration touch writes when expiry advances by more than 30 minutes,
 // preventing every static asset or learner API poll from issuing a DB write under 50+ concurrent students.
 const TOUCH_WRITE_THRESHOLD_MS = 30 * 60 * 1000
 const MAX_CACHED_EXPIRIES = 5000
-
-function resolveCookieExpiry(sessionData) {
-  const expires = sessionData?.cookie?.expires
-  if (expires) {
-    const ms = new Date(expires).getTime()
-    if (Number.isFinite(ms)) return ms
-  }
-  const maxAge = Number(sessionData?.cookie?.maxAge)
-  return Date.now() + (Number.isFinite(maxAge) && maxAge > 0 ? maxAge : DEFAULT_SESSION_TTL_MS)
-}
 
 export class SQLiteSessionStore extends session.Store {
   constructor(db) {

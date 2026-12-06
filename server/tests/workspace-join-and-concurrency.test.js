@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { test } from 'node:test'
 import request from 'supertest'
 import { createApp } from '../app.js'
 import { createDatabase } from '../db.js'
+import { createPostgresDatabase } from '../postgres-db.js'
 import { SQLiteSessionStore } from '../sqlite-session-store.js'
 import { bootstrapAdmin, createTestContext } from './helpers.js'
 
@@ -144,7 +146,15 @@ test('SQLiteSessionStore skips redundant touch writes within the 30-minute thres
 test('60+ first-time mentees can join via Workspace ID, start, autosave, and submit concurrently with zero server errors', async (t) => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), 'muna-load-'))
   const dbPath = path.join(tempDir, 'muna.sqlite')
-  const db = createDatabase(dbPath)
+  const testPostgresUrl = process.env.MUNA_TEST_DATABASE_URL
+  if (testPostgresUrl && new URL(testPostgresUrl).pathname !== '/muna_test') {
+    throw new Error('Use a disposable muna_test database for the concurrency fixture.')
+  }
+  const db = testPostgresUrl ? createPostgresDatabase(testPostgresUrl) : createDatabase(dbPath)
+  if (testPostgresUrl && db.prepare('SELECT COUNT(*) AS count FROM users').get().count !== 0) {
+    db.close()
+    throw new Error('Use a fresh PostgreSQL fixture with no accounts.')
+  }
   t.after(() => {
     try { db.close() } catch { /* already closed */ }
     rmSync(tempDir, { recursive: true, force: true })
@@ -152,14 +162,20 @@ test('60+ first-time mentees can join via Workspace ID, start, autosave, and sub
 
   const app = createApp({
     db,
+    sessionStore: db.sessionStore,
     setupCode: 'test-setup-code',
     sessionSecret: 'test-session-secret-long-enough-for-tests',
   })
 
-  const mentor = request.agent(app)
-  const setupRes = await bootstrapAdmin(mentor, { name: 'Coach Amina', email: 'amina@example.test' })
+  const setupRes = await bootstrapAdmin(request.agent(app), { name: 'Coach Amina', email: 'amina@example.test' })
   assert.equal(setupRes.status, 200)
-  const mentorCsrf = setupRes.body.csrfToken
+  const mentor = request.agent(app)
+  const signInCsrf = (await mentor.get('/api/auth/csrf')).body.csrfToken
+  const mentorLogin = await mentor.post('/api/auth/login')
+    .set('X-CSRF-Token', signInCsrf)
+    .send({ email: 'amina@example.test', password: 'test-admin-password-2026' })
+  assert.equal(mentorLogin.status, 200, JSON.stringify(mentorLogin.body))
+  const mentorCsrf = mentorLogin.body.csrfToken
 
   // Mentor creates a dedicated workspace and publishes an assignAll exam before mentees join.
   const orgRes = await mentor.post('/api/organisations')

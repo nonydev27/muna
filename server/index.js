@@ -5,6 +5,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { createApp } from './app.js'
 import { createDatabase } from './db.js'
+import { createPostgresDatabase } from './postgres-db.js'
 import { createVerificationEmailSender } from './lib/verificationEmail.js'
 import { createMailerFromEnv } from './lib/mailer.js'
 import { sweepOverdueAttempts } from './lib/assessmentDelivery.js'
@@ -35,6 +36,7 @@ if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0) {
   throw new Error('TRUST_PROXY_HOPS must be a non-negative integer.')
 }
 
+const postgresUrl = process.env.MUNA_DATABASE_URL
 const configuredDatabasePath = process.env.DATABASE_PATH || './data/muna.sqlite'
 const databasePath = configuredDatabasePath === ':memory:'
   ? ':memory:'
@@ -44,7 +46,7 @@ if (production) {
   if (!existsSync(path.join(distPath, 'index.html'))) {
     throw new Error('Run npm run build before starting the production server.')
   }
-  if (databasePath === ':memory:') {
+  if (!postgresUrl && databasePath === ':memory:') {
     throw new Error('Production requires a persistent DATABASE_PATH.')
   }
   const { APP_ORIGIN, SMTP_URL, SMTP_FROM } = process.env
@@ -53,10 +55,10 @@ if (production) {
   }
   onVerificationEmail = createVerificationEmailSender({ appOrigin: APP_ORIGIN, smtpUrl: SMTP_URL, from: SMTP_FROM })
 }
-if (databasePath !== ':memory:') {
+if (!postgresUrl && databasePath !== ':memory:') {
   mkdirSync(path.dirname(databasePath), { recursive: true })
 }
-const db = createDatabase(databasePath, { seed: !production })
+const db = postgresUrl ? createPostgresDatabase(postgresUrl) : createDatabase(databasePath, { seed: !production })
 const recordingsPath = path.resolve(
   projectDirectory,
   process.env.RECORDINGS_PATH || (databasePath === ':memory:' ? './data/recordings' : path.join(path.dirname(databasePath), 'recordings')),
@@ -67,6 +69,7 @@ const recordingStore = createRecordingStoreFromEnv(process.env, { diskPath: reco
 const mailer = createMailerFromEnv()
 const app = createApp({
   db,
+  sessionStore: db.sessionStore,
   setupCode,
   sessionSecret,
   production,

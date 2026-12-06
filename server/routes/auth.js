@@ -338,7 +338,10 @@ export function registerAuthRoutes(router, {
         const user = db.prepare('SELECT email FROM users WHERE id = ?').get(row.user_id)
         db.prepare('UPDATE admin_account SET password_hash = ? WHERE id = 1 AND lower(email) = lower(?)').run(passwordHash, user?.email || '')
         // Sign the account out everywhere, so whoever knew the old password loses access too.
-        db.prepare("DELETE FROM sessions WHERE json_extract(data, '$.user.id') = ?").run(row.user_id)
+        const sessionUser = db.dialect === 'postgres'
+          ? "(CASE WHEN data IS JSON THEN data::jsonb #>> '{user,id}' END)"
+          : "json_extract(data, '$.user.id')"
+        db.prepare(`DELETE FROM sessions WHERE ${sessionUser} = ?`).run(row.user_id)
         return true
       }).immediate()
       if (!used) {

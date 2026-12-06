@@ -32,6 +32,7 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000
 
 /** Compose the Express application with security middleware, auth, learner, and workspace routers. */
 export function createApp({
+  sessionStore,
   db,
   setupCode,
   sessionSecret,
@@ -136,7 +137,7 @@ export function createApp({
   app.use(session({
     name: 'muna.sid',
     secret: sessionSecret,
-    store: new SQLiteSessionStore(db),
+    store: sessionStore ?? new SQLiteSessionStore(db),
     resave: false,
     saveUninitialized: false,
     cookie: {

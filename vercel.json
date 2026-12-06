@@ -5,7 +5,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "node_modules/{libsql,@libsql,@neon-rs,detect-libc}/**"
+      "includeFiles": "{server/postgres-worker.js,node_modules/libsql/**,node_modules/@libsql/**,node_modules/@neon-rs/**,node_modules/detect-libc/**}"
     }
   },
   "rewrites": [

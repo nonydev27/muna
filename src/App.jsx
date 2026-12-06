@@ -75,8 +75,8 @@ export default function App() {
     )
   }
 
-  if (path === '/signup' || path === '/login') {
-    const AuthPage = path === '/signup' ? Signup : Login
+  if (['/signup', '/sign-up', '/login', '/signin', '/sign-in'].includes(path)) {
+    const AuthPage = path === '/signup' || path === '/sign-up' ? Signup : Login
     return (
       <Suspense fallback={<LoadingScreen label="Loading account page" />}>
         <AuthPage />

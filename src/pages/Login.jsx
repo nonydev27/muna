@@ -1,3 +1,4 @@
+import MaintenancePage from '../components/ui/MaintenancePage.jsx'
 import { useState } from 'react'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
@@ -18,6 +19,12 @@ function readOAuthError() {
 }
 
 export default function Login() {
+  return import.meta.env.VITE_AUTH_MAINTENANCE === 'false'
+    ? <LoginForm />
+    : <MaintenancePage />
+}
+
+function LoginForm() {
   const [returnTo] = useState(readReturnTo)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

@@ -1,11 +1,11 @@
-// Vercel serverless entry: runs the Muna API on Vercel with the database on Turso (free, no card).
-// Required Vercel environment variables: SESSION_SECRET, SETUP_CODE, TURSO_DATABASE_URL, TURSO_AUTH_TOKEN.
+// Required: SESSION_SECRET, SETUP_CODE and either MUNA_DATABASE_URL or the Turso settings.
 // Optional: GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY, GITHUB_MODELS_TOKEN (free AI questions, failover in that order), SMTP_URL + SMTP_FROM (real emails), GOOGLE_/GITHUB_CLIENT_ID + _SECRET (SSO), APP_ORIGIN.
 import { mkdirSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { createApp } from '../server/app.js'
 import { createDatabase } from '../server/db.js'
+import { createPostgresDatabase } from '../server/postgres-db.js'
 import { DATABASE_RETRY_SECONDS, DATABASE_UNAVAILABLE_MESSAGE, isDatabaseAccessBlocked } from '../server/lib/databaseAvailability.js'
 import { createVerificationEmailSender } from '../server/lib/verificationEmail.js'
 import { createMailerFromEnv } from '../server/lib/mailer.js'
@@ -15,7 +15,8 @@ import { createCloudQuestionGenerator } from '../server/lib/questionGenerator.js
 import { createRecordingStoreFromEnv } from '../server/lib/recordingStore.js'
 
 const env = process.env
-const missing = ['SESSION_SECRET', 'SETUP_CODE', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN'].filter((name) => !env[name])
+const missing = ['SESSION_SECRET', 'SETUP_CODE', ...(env.MUNA_DATABASE_URL ? [] : ['TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN'])]
+  .filter((name) => !env[name])
 
 function setupErrorHandler(req, res) {
   res.statusCode = 503
@@ -88,15 +89,19 @@ function buildHandler() {
 
   mkdirSync('/tmp/muna', { recursive: true })
   // `file:` URLs open a plain local database (handy for testing this entry point without Turso).
-  const local = env.TURSO_DATABASE_URL.startsWith('file:')
-  const db = local
-    ? createDatabase(env.TURSO_DATABASE_URL.slice(5), { seed: false })
-    : openReplica(env)
+  const postgres = Boolean(env.MUNA_DATABASE_URL)
+  const local = !postgres && env.TURSO_DATABASE_URL.startsWith('file:')
+  const db = postgres
+    ? createPostgresDatabase(env.MUNA_DATABASE_URL)
+    : local
+      ? createDatabase(env.TURSO_DATABASE_URL.slice(5), { seed: false })
+      : openReplica(env)
 
   const emailConfigured = Boolean(env.SMTP_URL && env.SMTP_FROM && env.APP_ORIGIN)
   const mailer = createMailerFromEnv(env)
   const app = createApp({
     db,
+    sessionStore: db.sessionStore,
     setupCode: env.SETUP_CODE,
     sessionSecret: env.SESSION_SECRET,
     production: true,
@@ -119,6 +124,10 @@ function buildHandler() {
 
   let lastSweep = 0
   return function handleRequest(req, res, retriedReplica = false) {
+    if (postgres && db.closed) {
+      handler = buildHandler()
+      return handler(req, res, true)
+    }
     const resetReplica = () => {
       try { db.close() } catch { /* already unusable */ }
       removeReplicaFiles()
@@ -146,7 +155,7 @@ function buildHandler() {
       return app(req, res)
     } catch (error) {
       console.error('Serverless request failed:', error)
-      if (!local && REPLICA_CORRUPT_RE.test(error?.message || '')) {
+      if (!postgres && !local && REPLICA_CORRUPT_RE.test(error?.message || '')) {
         resetReplica()
         if (!retriedReplica && !res.headersSent) {
           handler = buildHandler()
@@ -172,7 +181,7 @@ export default function muna(req, res) {
     return handler(req, res)
   } catch (error) {
     if (isDatabaseAccessBlocked(error)) {
-      console.error('Turso denied database access:', error.message)
+      console.error('Database connection unavailable:', error.message)
       databaseBlockedUntil = Date.now() + DATABASE_RETRY_SECONDS * 1000
       sendJsonError(res, 503, DATABASE_UNAVAILABLE_MESSAGE, DATABASE_RETRY_SECONDS)
       return undefined

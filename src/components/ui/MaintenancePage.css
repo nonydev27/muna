@@ -1,0 +1,108 @@
+.maintenance-page {
+  --maintenance-accent: #a0c4ff;
+  --maintenance-ink: #081327;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: clamp(1rem, 5vw, 4rem);
+  background: radial-gradient(ellipse at 50% 0%, #264f8a, transparent 70%), var(--maintenance-ink);
+  color: #f4f8ff;
+}
+
+.maintenance-page__card {
+  width: min(100%, 42rem);
+  padding: clamp(1.5rem, 6vw, 4rem);
+  text-align: center;
+  border: 1px solid #a0c4ff45;
+  border-radius: 2rem;
+  background: linear-gradient(155deg, #1c345bc9, #0c1a32);
+  box-shadow: 0 2rem 5rem #0005;
+}
+
+.maintenance-page__orbit {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: min(100%, 11rem);
+  aspect-ratio: 1;
+  margin: 0 auto 1.75rem;
+}
+
+.maintenance-page__ring {
+  position: absolute;
+  inset: 8%;
+  border: 1px solid #a0c4ff70;
+  border-radius: 50%;
+  animation: maintenance-orbit 9s linear infinite;
+}
+
+.maintenance-page__ring:nth-child(2) {
+  inset: 0;
+  border-style: dashed;
+  animation: maintenance-orbit 14s linear infinite reverse;
+}
+
+.maintenance-page__ring::before {
+  content: '';
+  position: absolute;
+  top: -.25rem;
+  left: 50%;
+  width: .55rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--maintenance-accent);
+  box-shadow: 0 0 .9rem var(--maintenance-accent);
+}
+
+.maintenance-page__core {
+  display: grid;
+  place-items: center;
+  width: 53%;
+  aspect-ratio: 1;
+  border-radius: 28%;
+  color: var(--maintenance-ink);
+  background: linear-gradient(155deg, #f4f8ff, var(--maintenance-accent));
+  font-size: clamp(1.75rem, 8vw, 3.25rem);
+  font-weight: 800;
+  animation: maintenance-float 3.8s ease-in-out infinite;
+}
+
+.maintenance-page h1 {
+  margin: 0;
+  color: inherit;
+  font-size: clamp(1.9rem, 6vw, 3.6rem);
+  line-height: 1.06;
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+
+.maintenance-page p {
+  margin: 1rem auto 1.75rem;
+  max-width: 36ch;
+  color: #d5e3fa;
+  line-height: 1.6;
+}
+
+.maintenance-page a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: .65rem 1.15rem;
+  border-radius: 999px;
+  background: var(--maintenance-accent);
+  color: var(--maintenance-ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.maintenance-page a:hover { background: #e3eeff; }
+.maintenance-page a:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+
+@keyframes maintenance-orbit { to { transform: rotate(1turn); } }
+@keyframes maintenance-float { 50% { transform: translateY(-.5rem) rotate(5deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .maintenance-page__ring, .maintenance-page__core { animation: none; }
+}

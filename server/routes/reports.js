@@ -9,17 +9,19 @@ export function registerReportRoutes(router, db) {
     const totalQuestions = db.prepare('SELECT COUNT(*) AS count FROM questions WHERE organisation_id = ?').get(req.org.id).count
     const pendingAnswers = db.prepare("SELECT COUNT(*) AS count FROM answers WHERE organisation_id = ? AND status = 'Needs review'").get(req.org.id).count
     const unresolvedFlags = db.prepare("SELECT COUNT(*) AS count FROM flags WHERE organisation_id = ? AND level != 'Dismissed'").get(req.org.id).count
+    const firstDay = new Date()
+    firstDay.setUTCHours(0, 0, 0, 0)
+    firstDay.setUTCDate(firstDay.getUTCDate() - 6)
     const activityRows = db.prepare(`
-      SELECT date(submitted_at) AS date, COUNT(*) AS count
+      SELECT substr(submitted_at, 1, 10) AS date, COUNT(*) AS count
       FROM answers
-      WHERE organisation_id = ? AND submitted_at >= date('now', '-6 days')
-      GROUP BY date(submitted_at)
-    `).all(req.org.id)
+      WHERE organisation_id = ? AND submitted_at >= ?
+      GROUP BY substr(submitted_at, 1, 10)
+    `).all(req.org.id, firstDay.toISOString().slice(0, 10))
     const activityByDate = new Map(activityRows.map((row) => [row.date, row.count]))
     const weeklyActivity = Array.from({ length: 7 }, (_, index) => {
-      const date = new Date()
-      date.setUTCHours(0, 0, 0, 0)
-      date.setUTCDate(date.getUTCDate() - 6 + index)
+      const date = new Date(firstDay)
+      date.setUTCDate(date.getUTCDate() + index)
       return {
         day: date.toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' }),
         count: activityByDate.get(date.toISOString().slice(0, 10)) || 0,
