@@ -241,3 +241,36 @@ export function scheduleEmail({ appBaseUrl, kind, name, assessmentTitle, course,
     }),
   }
 }
+
+export function maintenanceEmail({ appBaseUrl, includeAssessmentNote = true }) {
+  const assessmentNote = 'If you have an assessment due during this time, your mentor will make sure no one is penalised.'
+  return {
+    subject: 'Muna is getting an upgrade: your data is safe',
+    text: [
+      'Hi,',
+      '',
+      "We're moving Muna to a faster, more reliable home, so sign-in is paused for a short while. Your account, assessments and progress are all safe, and you don't need to do anything.",
+      '',
+      `We'll email you as soon as everything is back.${includeAssessmentNote ? ` ${assessmentNote}` : ''}`,
+      '',
+      'Thank you for your patience,',
+      'The Muna team',
+    ].join('\n'),
+    html: renderEmail({
+      appBaseUrl,
+      preheader: 'Sign-in is paused for a short while. Your account and progress are safe.',
+      heading: 'Muna is getting an upgrade',
+      blocks: [
+        'Hi,',
+        'We’re moving Muna to a faster, more reliable home, so sign-in is paused for a short while.',
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BRAND.lime};border-radius:12px">
+                <tr><td style="padding:16px 20px;font-family:${BRAND.font};font-size:15px;line-height:1.6;color:${BRAND.ink}">
+                  <strong>Your data is safe.</strong> Your account, assessments and progress are all kept, and you don’t need to do anything.
+                </td></tr>
+              </table>`,
+        `We’ll email you as soon as everything is back.${includeAssessmentNote ? ` ${escapeHtml(assessmentNote)}` : ''}`,
+        'Thank you for your patience,<br><strong>The Muna team</strong>',
+      ],
+    }),
+  }
+}
