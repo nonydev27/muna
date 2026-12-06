@@ -56,15 +56,9 @@
 }
 
 .maintenance-page__core {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 53%;
-  aspect-ratio: 1;
-  border-radius: 28%;
-  color: var(--maintenance-ink);
-  background: linear-gradient(155deg, #f4f8ff, var(--maintenance-accent));
-  font-size: clamp(1.75rem, 8vw, 3.25rem);
-  font-weight: 800;
+  height: auto;
   animation: maintenance-float 3.8s ease-in-out infinite;
 }
 

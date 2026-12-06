@@ -11,7 +11,7 @@ export default function MaintenancePage({
         <div className="maintenance-page__orbit" aria-hidden="true">
           <span className="maintenance-page__ring" />
           <span className="maintenance-page__ring" />
-          <span className="maintenance-page__core">M</span>
+          <img className="maintenance-page__core" src="/favicon.svg" width="48" height="48" alt="" />
         </div>
         <h1 id="maintenance-heading">{title}</h1>
         <p>{message}</p>
